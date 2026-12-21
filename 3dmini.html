@@ -66,6 +66,11 @@
   .cam-chip.on{background:rgba(45,200,111,.16);color:#6ff0ae;border-color:rgba(45,200,111,.55);
     box-shadow:inset 0 0 12px rgba(45,200,111,.10);}
   .cam-sep{flex:0 0 auto;width:1px;height:18px;background:rgba(120,145,165,.28);margin:0 2px;}
+  /* 横竖屏切换按钮：移动端显示且高亮醒目 */
+  .cam-chip.orient{display:none;align-items:center;gap:4px;font-weight:800;
+    background:linear-gradient(135deg,#ff9a2e,#f06d12);color:#1a1000;border-color:rgba(255,200,120,.85);
+    box-shadow:0 0 14px rgba(255,138,31,.35);}
+  .cam-chip.orient:hover,.cam-chip.orient:active{background:linear-gradient(135deg,#ffad4a,#ff7d1f);color:#1a1000;}
 
   /* 字幕与提示 */
   #caption{position:absolute;left:50%;bottom:74px;transform:translate(-50%,10px);z-index:26;
@@ -235,6 +240,7 @@
     .cam-bar{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-width:none;
       padding:6px;gap:6px;border-radius:14px;}
     .cam-chip{height:38px;padding:0 14px;font-size:13px;border-radius:11px;}
+    .cam-chip.orient{display:inline-flex;font-size:13.5px;padding:0 15px;}
     .cam-sep{height:22px;}
     #caption{bottom:calc(70px + env(safe-area-inset-bottom,0px));font-size:14px;padding:9px 15px;max-width:92%;}
     #toast{top:60px;font-size:13px;padding:9px 16px;}
@@ -249,6 +255,24 @@
     .inputs{grid-template-columns:1fr;}
     .switches{grid-template-columns:1fr;}
   }
+
+  /* 强制横/竖屏：微信等无法锁定屏幕方向时，通过旋转整个页面布局来切换（由移动端“横屏/竖屏”按钮控制） */
+  html.force-landscape #app,html.force-portrait #app{position:fixed;z-index:1;}
+  html.force-landscape #app{left:100vw;top:0;width:100vh;height:100vw;transform:rotate(90deg);transform-origin:0 0;}
+  html.force-portrait #app{left:0;top:100vh;width:100vh;height:100vw;transform:rotate(-90deg);transform-origin:0 0;}
+  /* 强制横屏时面板改为右侧抽屉，左侧保留完整仿真画面 */
+  html.force-landscape #viewport{width:100%;height:100%;}
+  html.force-landscape #app:not(.panel-closed) #viewport{width:54%;height:100%;}
+  html.force-landscape #panel{left:auto;right:0;top:0;bottom:0;width:46%;height:100%;
+    border-top:0;border-left:1px solid #263746;border-radius:16px 0 0 16px;padding-bottom:0;
+    transform:translateX(100%);}
+  html.force-landscape #app:not(.panel-closed) #panel{transform:translateX(0);}
+  html.force-landscape #app.panel-closed #panel{transform:translateX(100%);}
+  /* 强制竖屏（物理横屏时）仍用上下分屏，百分比相对旋转后的布局高度 */
+  html.force-portrait #viewport{height:100%;}
+  html.force-portrait #app:not(.panel-closed) #viewport{height:48%;}
+  html.force-portrait #panel{height:52%;}
+  html.force-portrait #app.panel-closed #panel{transform:translateY(100%);}
 
   /* 微信内置浏览器兼容：部分内核 backdrop-filter 合成异常会遮挡 WebGL 画布 */
   .wx-compat .hud-left,.wx-compat .hud-btn,.wx-compat .cam-bar,
@@ -431,6 +455,8 @@
       <button class="cam-chip on" data-cam="counter" type="button">收银台</button>
       <span class="cam-sep"></span>
       <button class="cam-chip" data-cam="reset" type="button">重置</button>
+      <span class="cam-sep"></span>
+      <button class="cam-chip orient" id="btnOrient" type="button" aria-label="切换横屏">⟳ 横屏</button>
     </div>
 
     <div id="loading">
@@ -2530,6 +2556,13 @@ window.ASSET_DATA = {
     if(phiBound) ctl.vPhi = 0;
     else ctl.vPhi = SIM.clamp((dPhi / dtm) * 0.45 + ctl.vPhi * 0.55, -4, 4);
   }
+  // 强制横/竖屏时页面整体旋转，指针位移需换算回旋转后的页面坐标系
+  function orientDelta(dx, dy){
+    const cl = document.documentElement.classList;
+    if(cl.contains("force-landscape")) return [dy, -dx];
+    if(cl.contains("force-portrait")) return [-dy, dx];
+    return [dx, dy];
+  }
   function bindControls(){
     canvasEl.addEventListener("contextmenu", e => e.preventDefault());
 
@@ -2560,6 +2593,7 @@ window.ASSET_DATA = {
       if(!pointers.has(e.pointerId)) return;
       const prev = pointers.get(e.pointerId);
       const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+      const od = orientDelta(dx, dy);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
       if(pointers.size === 2 && pinchStart){
@@ -2570,17 +2604,19 @@ window.ASSET_DATA = {
         if(dist > 0 && pinchStart.dist > 0){
           ctl.goalRadius = SIM.clamp(pinchStart.radius * pinchStart.dist / dist, MIN_RADIUS, MAX_RADIUS);
         }
-        panBy(midX - pinchStart.midX, midY - pinchStart.midY);
+        const pd = orientDelta(midX - pinchStart.midX, midY - pinchStart.midY);
+        panBy(pd[0], pd[1]);
         pinchStart.midX = midX;
         pinchStart.midY = midY;
         return;
       }
       if(!ctl.dragging) return;
       if(dragMode === "pan"){
-        panBy(e.clientX - lastPan.x, e.clientY - lastPan.y);
+        const pd = orientDelta(e.clientX - lastPan.x, e.clientY - lastPan.y);
+        panBy(pd[0], pd[1]);
         lastPan = { x: e.clientX, y: e.clientY };
       } else {
-        rotateBy(dx, dy);
+        rotateBy(od[0], od[1]);
       }
     });
 
@@ -5167,6 +5203,8 @@ window.ASSET_DATA = {
     }
     function onStart(e){
       if(!mobileNow() || app.classList.contains("panel-closed")) return;
+      // 强制横/竖屏时页面已整体旋转，下拉方向不可靠，仅保留点击/× 收起
+      if(/force-(landscape|portrait)/.test(document.documentElement.className)) return;
       dragging = true; moved = false; dy = 0; vel = 0;
       startY = lastY = pointY(e);
       lastT = Date.now();
@@ -5277,6 +5315,56 @@ window.ASSET_DATA = {
     if(name === "reset") name = "counter";
     setCamUI(name);
   }
+  /* ---------- 横竖屏切换（移动端） ---------- */
+  function bindOrientationToggle(){
+    const btn = $("#btnOrient");
+    if(!btn) return;
+    const root = document.documentElement;
+    const physLandscape = () => window.innerWidth > window.innerHeight;
+    const forced = () => root.classList.contains("force-landscape") ? "landscape" :
+      (root.classList.contains("force-portrait") ? "portrait" : "");
+    const viewLandscape = () => {
+      const f = forced();
+      if(f) return f === "landscape";
+      return physLandscape();
+    };
+    function applyLabel(){
+      const land = viewLandscape();
+      btn.textContent = land ? "⟳ 竖屏" : "⟳ 横屏";
+      btn.setAttribute("aria-label", land ? "切换到竖屏" : "切换到横屏");
+    }
+    function notifyResize(){
+      try{ window.dispatchEvent(new Event("resize")); }
+      catch(e){
+        try{
+          const ev = document.createEvent("Event");
+          ev.initEvent("resize", true, true);
+          window.dispatchEvent(ev);
+        }catch(err){}
+      }
+    }
+    function setForced(mode){
+      root.classList.remove("force-landscape", "force-portrait");
+      // 仅在目标方向与设备物理方向不一致时旋转页面布局
+      if(mode === "landscape" && !physLandscape()) root.classList.add("force-landscape");
+      else if(mode === "portrait" && physLandscape()) root.classList.add("force-portrait");
+      applyLabel();
+      notifyResize();
+    }
+    function normalize(){
+      // 设备物理旋转后，若已自然到达目标方向则自动取消强制旋转
+      const f = forced();
+      if(f === "landscape" && physLandscape()) root.classList.remove("force-landscape");
+      else if(f === "portrait" && !physLandscape()) root.classList.remove("force-portrait");
+      applyLabel();
+    }
+    btn.addEventListener("click", () => {
+      setForced(viewLandscape() ? "portrait" : "landscape");
+    });
+    window.addEventListener("resize", normalize);
+    window.addEventListener("orientationchange", () => setTimeout(normalize, 150));
+    applyLabel();
+  }
   function bindCamera(){
     $$(".cam-chip[data-cam], .cam-btn[data-cam]").forEach(b => {
       b.addEventListener("click", () => {
@@ -5339,6 +5427,7 @@ window.ASSET_DATA = {
     buildSwitchUI();
     bindActions();
     bindCamera();
+    bindOrientationToggle();
     bindKeys();
     bindMobileSheet();
 
